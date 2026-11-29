@@ -53,6 +53,8 @@ import {
   stopAudioRecording,
   cleanupAudioFile,
   requestMicPermissions,
+  appendAudioToFormData,
+  RecordedAudio,
 } from '@/audio/recorder';
 import { Analysis, VoiceAnalyze, SpokenCommandResult } from '@/api/types';
 import { fixHost } from '@/api/client';
@@ -246,13 +248,13 @@ export default function ResultScreen() {
     } catch {}
 
     setVoiceCmdState('processing');
-    let uri: string | null = null;
+    let audio: RecordedAudio | null = null;
     try {
-      uri = await stopAudioRecording();
-      if (!uri) throw new Error('No audio captured');
+      audio = await stopAudioRecording();
+      if (!audio) throw new Error('No audio captured');
 
       const fd = new FormData();
-      fd.append('audio', { uri, name: 'cmd.m4a', type: 'audio/m4a' } as any);
+      appendAudioToFormData(fd, 'audio', audio);
       fd.append('user_id', userId);
       fd.append('auto_route', 'false');
 
@@ -261,7 +263,7 @@ export default function ResultScreen() {
     } catch (err: any) {
       setErrorBanner(err.message || 'Voice command failed.');
     } finally {
-      if (uri) cleanupAudioFile(uri);
+      if (audio) cleanupAudioFile(audio);
       setVoiceCmdState('idle');
     }
   }, [voiceCmdState, userId, analysis]);

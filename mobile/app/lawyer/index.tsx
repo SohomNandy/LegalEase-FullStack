@@ -36,6 +36,8 @@ import {
   stopAudioRecording,
   cleanupAudioFile,
   requestMicPermissions,
+  appendAudioToFormData,
+  RecordedAudio,
 } from '@/audio/recorder';
 import { ShieldCheck, UserCheck } from 'lucide-react-native';
 
@@ -108,20 +110,23 @@ export default function LawyerSearchScreen() {
       return;
     }
     setMicRecording(true);
+    let audio: RecordedAudio | null = null;
     try {
       await startAudioRecording();
-      await new Promise((r) => setTimeout(r, 5000));
-      const uri = await stopAudioRecording();
-      if (!uri) return;
+      await new Promise((r) => setTimeout(r, 4000));
+      audio = await stopAudioRecording();
+      if (!audio) return;
 
       const fd = new FormData();
-      fd.append('audio', { uri, name: 'search.m4a', type: 'audio/m4a' } as any);
+      appendAudioToFormData(fd, 'audio', audio);
       const res = await transcribeAudio(fd);
-      setQuery(res.text);
-      cleanupAudioFile(uri);
+      if (res && res.text) {
+        setQuery(res.text);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Voice search failed.');
     } finally {
+      if (audio) cleanupAudioFile(audio);
       setMicRecording(false);
     }
   }, []);

@@ -105,16 +105,21 @@ async def post_transcribe(
             detail={"code": "KEY_NOT_SET", "message": "GROQ_API_KEY is not set", "needs": "GROQ_API_KEY"},
         )
 
-    ext = Path(audio.filename or "").suffix.lower()
+    filename = audio.filename or "recording.webm"
+    ext = Path(filename).suffix.lower()
     if ext in (".txt", ".pdf", ".exe", ".py"):
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio file required."})
+    if not ext:
+        filename = f"{filename}.webm"
 
     content = await audio.read()
+    if len(content) < 50:
+        raise HTTPException(status_code=422, detail={"code": "AUDIO_EMPTY", "message": "Audio recording is empty."})
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail={"code": "FILE_TOO_LARGE", "message": "Audio exceeds 25 MB limit."})
 
     try:
-        res = groq_transcribe_audio(content, filename=audio.filename or "audio.wav", language=language)
+        res = groq_transcribe_audio(content, filename=filename, language=language)
         trans_id = f"tr_{uuid.uuid4().hex[:12]}"
         text = res.get("text", "").strip()
         det_lang = res.get("language", language or "en")

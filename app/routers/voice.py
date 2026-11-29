@@ -199,15 +199,22 @@ async def post_voice_analyze(
     if not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail={"code": "KEY_NOT_SET", "message": "GROQ_API_KEY is not set", "needs": "GROQ_API_KEY"})
 
-    ext = Path(audio.filename or "").suffix.lower()
+    filename = audio.filename or "recording.webm"
+    ext = Path(filename).suffix.lower()
     if ext in (".txt", ".pdf", ".exe"):
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio file required."})
+    if not ext:
+        filename = f"{filename}.webm"
 
     content = await audio.read()
+    if len(content) < 50:
+        raise HTTPException(status_code=422, detail={"code": "AUDIO_EMPTY", "message": "Audio recording is empty."})
+
     try:
-        trans_res = groq_transcribe_audio(content, filename=audio.filename or "audio.wav")
+        trans_res = groq_transcribe_audio(content, filename=filename)
     except Exception as e:
         raise HTTPException(status_code=502, detail={"code": "STT_ERROR", "message": str(e)})
+
     text = trans_res.get("text", "").strip()
     det_lang = trans_res.get("language", "en")
     avg_logprob = trans_res.get("segments", [{}])[0].get("avg_logprob", -0.3) if "segments" in trans_res else -0.3

@@ -10,11 +10,16 @@ export function defaultBaseUrl(): string {
   if (process.env.EXPO_PUBLIC_API_BASE_URL) {
     return process.env.EXPO_PUBLIC_API_BASE_URL;
   }
+  if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+    const proto = window.location.protocol || 'http:';
+    const hostname = window.location.hostname;
+    return `${proto}//${hostname}:8000`;
+  }
   if (Platform.OS === 'android' && !Device.isDevice) {
     return 'http://10.0.2.2:8000'; // Android emulator -> host machine
   }
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
-  return host ? `http://${host}:8000` : 'http://127.0.0.1:8000';
+  return host ? `http://${host}:8000` : 'http://localhost:8000';
 }
 
 export function getActiveBaseUrl(): string {

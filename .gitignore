@@ -17,6 +17,8 @@ models/
 *.db
 
 # Temporary and build artifacts
+scripts/cloudflare_test_results.json
+scripts/inspect_42*.py
 __pycache__/
 *.py[cod]
 *$py.class
@@ -30,3 +32,12 @@ receipt.pdf
 venv/
 .venv/
 env/
+
+# Frontend dependencies and builds
+node_modules/
+mobile/node_modules/
+mobile/dist/
+mobile/.expo/
+.expo/
+dist/
+.wrangler/

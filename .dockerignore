@@ -12,3 +12,7 @@ __pycache__
 *.mp4
 Recording*
 LegalEase.txt
+mobile/node_modules
+mobile/.expo
+mobile/dist
+.wrangler

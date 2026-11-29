@@ -1,7 +1,8 @@
 import json
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -150,20 +151,36 @@ def get_audio_file(audio_id: str):
 
 
 @router.post("/voice/command")
-async def post_voice_command(
-    audio: Optional[UploadFile] = File(None),
-    text: Optional[str] = Form(None),
-    user_id: str = Form("u_anon"),
-    auto_route: bool = Form(False),
-):
-    command_text = text
-    if not command_text and audio:
-        content = await audio.read()
+async def post_voice_command(request: Request):
+    content_type = request.headers.get("content-type", "")
+    command_text = None
+    user_id = "u_anon"
+    auto_route = False
+
+    if "application/json" in content_type:
         try:
-            res = groq_transcribe_audio(content, filename=audio.filename or "audio.wav")
-            command_text = res.get("text", "")
+            body = await request.json()
+            command_text = body.get("command") or body.get("text")
+            user_id = body.get("user_id", "u_anon")
+            auto_route = bool(body.get("auto_route", False))
         except Exception:
-            command_text = "help"
+            pass
+    else:
+        try:
+            form = await request.form()
+            command_text = form.get("text") or form.get("command")
+            user_id = form.get("user_id", "u_anon")
+            auto_route = str(form.get("auto_route", "")).lower() in ("true", "1")
+            audio_file = form.get("audio")
+            if not command_text and audio_file and hasattr(audio_file, "read"):
+                content = await audio_file.read()
+                try:
+                    res = groq_transcribe_audio(content, filename=getattr(audio_file, "filename", "audio.wav"))
+                    command_text = res.get("text", "")
+                except Exception:
+                    command_text = "help"
+        except Exception:
+            pass
 
     if not command_text:
         raise HTTPException(status_code=422, detail={"code": "TEXT_REQUIRED", "message": "Command text or audio required."})
@@ -187,7 +204,10 @@ async def post_voice_analyze(
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio file required."})
 
     content = await audio.read()
-    trans_res = groq_transcribe_audio(content, filename=audio.filename or "audio.wav")
+    try:
+        trans_res = groq_transcribe_audio(content, filename=audio.filename or "audio.wav")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail={"code": "STT_ERROR", "message": str(e)})
     text = trans_res.get("text", "").strip()
     det_lang = trans_res.get("language", "en")
     avg_logprob = trans_res.get("segments", [{}])[0].get("avg_logprob", -0.3) if "segments" in trans_res else -0.3

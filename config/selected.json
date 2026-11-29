@@ -253,5 +253,54 @@
       "ml"
     ],
     "selected_at": "2026-11-27T13:31:04.094774+00:00"
+  },
+  "tts": {
+    "selected": {
+      "en": {
+        "default_voice_id": "groq-troy",
+        "working": [
+          "groq-troy",
+          "groq-autumn",
+          "groq-diana",
+          "groq-hannah",
+          "groq-austin",
+          "groq-daniel"
+        ]
+      },
+      "hi": {
+        "default_voice_id": "piper-hi_IN-priyamvada-medium",
+        "working": [
+          "piper-hi_IN-priyamvada-medium",
+          "piper-hi_IN-pratham-medium",
+          "piper-hi_IN-rohan-medium"
+        ]
+      },
+      "bn": {
+        "default_voice_id": "piper-bn_BD-google-medium",
+        "working": [
+          "piper-bn_BD-google-medium"
+        ]
+      },
+      "mr": {
+        "default_voice_id": "piper-mr_IN-google-medium",
+        "working": [
+          "piper-mr_IN-google-medium"
+        ]
+      },
+      "kn": {
+        "default_voice_id": null,
+        "working": [],
+        "client_tts_required": true
+      },
+      "ml": {
+        "default_voice_id": "piper-ml_IN-meera-medium",
+        "working": [
+          "piper-ml_IN-meera-medium",
+          "piper-ml_IN-arjun-medium"
+        ]
+      }
+    },
+    "failed": [],
+    "selected_at": "2026-11-29T15:30:23.458169+00:00"
   }
 }

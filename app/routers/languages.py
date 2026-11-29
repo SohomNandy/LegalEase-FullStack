@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import Any, Dict
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -5,6 +7,7 @@ from pydantic import BaseModel
 from app.lang.detect import SUPPORTED_LANGUAGES, detect_language
 
 router = APIRouter()
+STRINGS_PATH = Path(__file__).parent.parent / "i18n" / "strings.json"
 
 
 class LanguageDetectRequest(BaseModel):
@@ -30,7 +33,22 @@ def get_languages():
     }
 
 
+@router.get("/languages/strings/{lang}")
+def get_language_strings(lang: str):
+    if not STRINGS_PATH.exists():
+        raise HTTPException(status_code=404, detail="Strings catalog not found")
+    all_strings = json.loads(STRINGS_PATH.read_text(encoding="utf-8"))
+    lang_dict = {}
+    for key, val in all_strings.items():
+        if isinstance(val, dict):
+            lang_dict[key] = val.get(lang, val.get("en", ""))
+        else:
+            lang_dict[key] = val
+    return {"language": lang, "strings": lang_dict}
+
+
 @router.post("/language/detect")
+@router.post("/languages/detect")
 def post_detect_language(req: LanguageDetectRequest):
     try:
         res = detect_language(req.text)

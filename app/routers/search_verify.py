@@ -41,12 +41,14 @@ class SearchCasesRequest(BaseModel):
 
 
 class VerifyArticleRequest(BaseModel):
-    article_no: str
+    article_no: Optional[str] = None
+    article_number: Optional[str] = None
     claimed_text: Optional[str] = None
 
 
 class VerifyCaseRequest(BaseModel):
-    case_title: str
+    case_title: Optional[str] = None
+    citation: Optional[str] = None
     year: Optional[int] = None
     claimed_text: Optional[str] = None
 
@@ -154,6 +156,7 @@ def post_search_cases(req: SearchCasesRequest):
 
 
 @router.get("/constitution/articles/{article_no}")
+@router.get("/articles/{article_no}")
 def get_article(article_no: str):
     records = get_constitution_records_by_article(article_no)
     if not records:
@@ -175,6 +178,7 @@ def get_article(article_no: str):
 
     return {
         "article_no": article_no,
+        "text": results[0]["text"] if results else "",
         "records": results,
         "dataset_as_of": "2026-11-27",
     }
@@ -204,12 +208,14 @@ def get_case(record_id: str):
 
 @router.post("/verify/article")
 def post_verify_article(req: VerifyArticleRequest):
-    return verify_article(req.article_no, claimed_text=req.claimed_text)
+    art_no = req.article_no or req.article_number or ""
+    return verify_article(art_no, claimed_text=req.claimed_text)
 
 
 @router.post("/verify/case")
 def post_verify_case(req: VerifyCaseRequest):
-    return verify_case(req.case_title, year=req.year, claimed_text=req.claimed_text)
+    title = req.case_title or req.citation or ""
+    return verify_case(title, year=req.year, claimed_text=req.claimed_text)
 
 
 @router.post("/verify/citations")

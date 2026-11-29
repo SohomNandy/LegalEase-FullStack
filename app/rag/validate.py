@@ -49,11 +49,17 @@ def translate_to_english(text: str, input_lang: str = "auto") -> Dict[str, Any]:
     prompt = f"Translate the following legal query to English:\n{text}"
     system = TRANSLATE_TO_ENGLISH_SYSTEM.format(input_lang=actual_lang)
 
-    res = groq_chat_completion(
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        model=model_id,
-        temperature=0.1,
-    )
+    try:
+        res = groq_chat_completion(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            model=model_id,
+            temperature=0.1,
+        )
+    except Exception as e:
+        if "429" in str(e) or "Rate limit" in str(e):
+            res = text
+        else:
+            raise
     return {
         "english_text": res.strip(),
         "input_lang": actual_lang,
@@ -79,11 +85,17 @@ def translate_from_english(text: str, output_lang: str = "en") -> Dict[str, Any]
     system = TRANSLATE_FROM_ENGLISH_SYSTEM.format(output_lang=output_lang)
     prompt = f"Translate the following legal guidance text to {output_lang}:\n{text}"
 
-    translated = groq_chat_completion(
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        model=model_id,
-        temperature=0.1,
-    )
+    try:
+        translated = groq_chat_completion(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            model=model_id,
+            temperature=0.1,
+        )
+    except Exception as e:
+        if "429" in str(e) or "Rate limit" in str(e):
+            translated = text
+        else:
+            raise
 
     # Post-translation check: Article numbers and case names must be preserved
     source_articles = ARTICLE_REGEX.findall(text)

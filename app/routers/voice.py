@@ -241,14 +241,17 @@ async def post_voice_analyze(
     # Spoken audio
     spoken = None
     if speak:
-        spoken_text = (analysis_res.get("final_guidance_localized") or "") + " " + (analysis_res.get("disclaimer_localized") or "")
-        tts_res = synthesize_speech(spoken_text, lang=analysis_res.get("reply_lang", "en"), voice_id=voice_id, user_id=user_id)
-        spoken = {
-            "audio_id": tts_res["audio_id"],
-            "audio_url": tts_res["audio_url"],
-            "voice_id": tts_res["voice_id"],
-            "lang": tts_res["lang"],
-        }
+        spoken_text = (analysis_res.get("final_guidance_localized") or "")
+        try:
+            tts_res = synthesize_speech(spoken_text, lang=analysis_res.get("reply_lang", "en"), voice_id=voice_id, user_id=user_id)
+            spoken = {
+                "audio_id": tts_res["audio_id"],
+                "audio_url": tts_res["audio_url"],
+                "voice_id": tts_res["voice_id"],
+                "lang": tts_res["lang"],
+            }
+        except Exception as e:
+            print("Speech synthesis in voice analyze handled:", e)
 
     analysis_res["transcript"] = text
     analysis_res["stt"] = {"model": "whisper-large-v3", "needs_confirmation": False}

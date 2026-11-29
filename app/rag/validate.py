@@ -361,3 +361,45 @@ def validate_precedent(
         "dropped_items": dropped_count,
     }
     return parsed
+
+
+def generate_catered_legal_guidance(
+    query_en: str,
+    art_no: str,
+    rights_analysis: str,
+    conclusion: str,
+    verified_articles: Optional[List[Dict[str, Any]]] = None,
+    verified_cases: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    selected_cfg = get_selected_config()
+    model_id = selected_cfg["models"]["selected"]["llm"]["model_id"] if selected_cfg and "models" in selected_cfg else "qwen/qwen3.8-27b"
+
+    prompt = (
+        f"User Problem/Query: {query_en}\n\n"
+        f"Constitutional Grounding: Article {art_no} of the Constitution of India ({rights_analysis}).\n"
+        f"Judicial Precedent: {conclusion}\n\n"
+        "Provide clear, authoritative legal guidance tailored directly to the user's stated problem in 3 concise paragraphs:\n"
+        "1. Constitutional Protection: Explain how Article {art_no} and fundamental protections apply to the citizen in this specific situation.\n"
+        "2. Exact Applicable Indian Statutory Laws: Explicitly state the exact Indian Acts, statutory provisions, and sections that apply directly to this problem (for example: Consumer Protection Act 2019, Transfer of Property Act 1882 / Rent Control Acts, Payment of Wages Act 1936 / Industrial Disputes Act 1947, Information Technology Act 2000, Motor Vehicles Act 1988, Protection of Women from Domestic Violence Act 2005, Bharatiya Nyaya Sanhita 2023 / IPC, Bharatiya Nagarik Suraksha Sanhita 2023 / CrPC) with concrete legal grounds.\n"
+        "3. Actionable Remedies & Next Steps: Practical steps the citizen should take (sending a legal notice, approaching the competent authority/court/commission, and accessing Free Legal Aid NALSA at 15100 or emergency 112).\n"
+        "Do not use markdown code fences or tables. Keep tone empathetic and authoritative."
+    )
+
+    try:
+        res = groq_chat_completion(
+            messages=[
+                {"role": "system", "content": "You are an expert Indian legal assistant providing accurate, actionable statutory legal guidance."},
+                {"role": "user", "content": prompt},
+            ],
+            model=model_id,
+            temperature=0.1,
+        )
+        cleaned = res.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        if len(cleaned) > 100:
+            return cleaned
+    except Exception as e:
+        print("Catered guidance generation fallback:", e)
+
+    return f"Under Article {art_no} of the Constitution of India, your fundamental rights are protected. {rights_analysis} In judicial precedent, {conclusion}"

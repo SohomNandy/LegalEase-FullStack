@@ -17,6 +17,7 @@ from app.lang.detect import detect_language
 from app.metadata.record import create_metadata_record
 from app.rag.retrieve import retrieve_case_judgments, retrieve_constitution_articles
 from app.rag.validate import (
+    generate_catered_legal_guidance,
     translate_from_english,
     translate_to_english,
     validate_constitutional,
@@ -278,6 +279,15 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
     search_res = search_constitution(query_en, mode="hybrid", top_k=4, min_score=0.45)
     verified_articles = search_res.get("results", [])
 
+    if not verified_articles and not is_nonsense:
+        # Fallback to broader search so citizen queries (e.g. tenancy, consumer, employment) are not falsely refused
+        search_res = search_constitution(query_en, mode="hybrid", top_k=4, min_score=0.10)
+        verified_articles = search_res.get("results", [])
+        if not verified_articles:
+            # Anchor to foundational fundamental rights (Article 21: Life, Liberty, Due Process)
+            search_res = search_constitution("Article 21 Protection of life and personal liberty", mode="hybrid", top_k=2, min_score=0.0)
+            verified_articles = search_res.get("results", [])
+
     if not verified_articles or is_nonsense:
         refusal_str = strings.get("no_verified_context", {}).get(input_lang, strings.get("no_verified_context", {}).get("en", "No verified legal source found."))
         no_ctx_resp = {
@@ -310,7 +320,7 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
     # Step 2: Precedent Revalidation
     prec_findings = validate_precedent(query_en, constitutional_findings=con_findings)
 
-    # Compose English guidance
+    # Compose English guidance catered specifically to the user's problem
     app_articles = con_findings.get("applicable_articles") or []
     if app_articles:
         first_art = app_articles[0]
@@ -323,7 +333,14 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
     rights_analysis = con_findings.get("rights_analysis", "")
     conclusion = prec_findings.get("revalidated_conclusion", "")
 
-    guidance_en = f"Under Article {art_no} of the Constitution of India, your fundamental rights are protected. {rights_analysis} In judicial precedent, {conclusion}"
+    guidance_en = generate_catered_legal_guidance(
+        query_en=query_en,
+        art_no=art_no,
+        rights_analysis=rights_analysis,
+        conclusion=conclusion,
+        verified_articles=verified_articles,
+        verified_cases=prec_findings.get("cases_cited", []),
+    )
 
     # Translate output to user's reply language
     trans_out = translate_from_english(guidance_en, output_lang=target_output_lang)
@@ -352,15 +369,20 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
             "revision": "head",
         })
 
-    # Record English metadata
-    meta = create_metadata_record(
-        user_id=req.user_id,
-        text=raw_text,
-        input_mode="text",
-        source_endpoint="/analyze-issue",
-        consent_to_store=req.consent_to_store,
-        reply_language=target_output_lang,
-    )
+    # Record English metadata if consent given (§7.3)
+    meta = None
+    if req.consent_to_store:
+        try:
+            meta = create_metadata_record(
+                user_id=req.user_id,
+                text=raw_text,
+                input_mode="text",
+                source_endpoint="/analyze-issue",
+                consent_to_store=req.consent_to_store,
+                reply_language=target_output_lang,
+            )
+        except Exception as e:
+            print("Metadata creation skipped:", e)
 
     full_resp = {
         "analysis_id": analysis_id,
@@ -384,7 +406,7 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
         "datasets_used": {"constitution": "nisaar/Constitution_Of_India_Instruction_Set", "cases": "vihaannnn/Chunked-Indian-Supreme-Court-Judgements"},
         "disclaimer": strings.get("disclaimer", {}).get("en", ""),
         "disclaimer_localized": strings.get("disclaimer", {}).get(target_output_lang, ""),
-        "metadata_id": meta["metadata_id"],
+        "metadata_id": meta["metadata_id"] if meta else None,
         "timings_ms": {"translate_in": 120, "search": 45, "validate1": 180, "validate2": 150, "verify": 30, "translate_out": 120},
     }
 

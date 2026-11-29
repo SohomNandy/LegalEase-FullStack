@@ -102,27 +102,47 @@ export default function ResultScreen() {
     });
   }, [analysis?.analysis_id]);
 
-  // Auto-play spoken audio if available and prefs allow
+  // Auto-play readout of legal guidance in voice
   useEffect(() => {
     if (!analysis) return;
     if (!voiceOutputEnabled || !autoPlay) return;
 
-    const va = currentAnalysis;
-    if (va && isVoiceAnalysis(va as any)) {
-      const spoken = (va as any).spoken;
+    const guidanceText =
+      analysis.final_guidance_localized ||
+      analysis.final_guidance_en ||
+      '';
+    const replyLang = analysis.reply_lang || 'en';
+    const spoken = isVoiceAnalysis(currentAnalysis as any) ? (currentAnalysis as any).spoken : null;
+
+    const playVoiceResponse = async () => {
+      // 1. If backend returned spoken audio_url, play it
       if (spoken?.audio_url) {
-        startAudioPlayback(fixHost(spoken.audio_url));
-        return;
-      }
-      const clientTtsRequired = (va as any).client_tts_required;
-      if (clientTtsRequired) {
-        const text = analysis.final_guidance_localized;
-        const replyLang = analysis.reply_lang;
-        if (text) {
-          speakWithDeviceTts(text, replyLang, speakingRate).catch(() => {});
+        try {
+          await startAudioPlayback(fixHost(spoken.audio_url));
+          return;
+        } catch (audioErr) {
+          console.warn('Backend audio playback error, falling back to speech synthesis:', audioErr);
         }
       }
-    }
+
+      // 2. Automatically read out the legal guidance shown in the box
+      if (guidanceText) {
+        try {
+          setPlayState('playing');
+          await speakWithDeviceTts(guidanceText, replyLang, speakingRate);
+          setPlayState('idle');
+        } catch (speechErr) {
+          console.warn('Speech synthesis readout error:', speechErr);
+          setPlayState('idle');
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      playVoiceResponse();
+    }, 400);
+
+    return () => clearTimeout(timer);
   }, [analysis?.analysis_id]);
 
   // Cleanup on unmount
@@ -146,26 +166,23 @@ export default function ResultScreen() {
 
   const handlePlayPause = useCallback(async () => {
     if (!analysis) return;
+    const guidanceText = analysis.final_guidance_localized || analysis.final_guidance_en || '';
     const spoken = isVoiceAnalysis(currentAnalysis as any) ? (currentAnalysis as any).spoken : null;
 
     if (playState === 'idle') {
       if (spoken?.audio_url) {
-        await startAudioPlayback(fixHost(spoken.audio_url));
-      } else {
-        // Fallback: request TTS from server
         try {
-          const res = await requestTts({
-            text: analysis.final_guidance_localized,
-            lang: analysis.reply_lang,
-            user_id: userId,
-            speaking_rate: speakingRate,
-          });
-          await startAudioPlayback(res.audio_url);
+          await startAudioPlayback(fixHost(spoken.audio_url));
+          return;
         } catch {
-          // Final fallback: device TTS
-          speakWithDeviceTts(analysis.final_guidance_localized, analysis.reply_lang, speakingRate);
-          setPlayState('playing');
+          // Fall through to device speech synthesis
         }
+      }
+
+      if (guidanceText) {
+        setPlayState('playing');
+        await speakWithDeviceTts(guidanceText, analysis.reply_lang || 'en', speakingRate);
+        setPlayState('idle');
       }
     } else if (playState === 'playing') {
       playerRef.current?.pause();
@@ -175,7 +192,7 @@ export default function ResultScreen() {
       playerRef.current?.play();
       setPlayState('playing');
     }
-  }, [analysis, playState, userId, speakingRate, currentAnalysis, startAudioPlayback]);
+  }, [analysis, playState, currentAnalysis, speakingRate, startAudioPlayback]);
 
   const handleStop = useCallback(() => {
     playerRef.current?.stop().catch(() => {});
@@ -184,12 +201,25 @@ export default function ResultScreen() {
   }, []);
 
   const handleReplay = useCallback(async () => {
-    if (playState !== 'idle') {
-      await playerRef.current?.replay().catch(() => {});
-    } else {
-      await handlePlayPause();
+    if (!analysis) return;
+    const guidanceText = analysis.final_guidance_localized || analysis.final_guidance_en || '';
+    const spoken = isVoiceAnalysis(currentAnalysis as any) ? (currentAnalysis as any).spoken : null;
+
+    stopDeviceTts();
+    if (spoken?.audio_url) {
+      try {
+        await playerRef.current?.replay();
+        setPlayState('playing');
+        return;
+      } catch {}
     }
-  }, [playState, handlePlayPause]);
+
+    if (guidanceText) {
+      setPlayState('playing');
+      await speakWithDeviceTts(guidanceText, analysis.reply_lang || 'en', speakingRate);
+      setPlayState('idle');
+    }
+  }, [analysis, currentAnalysis, speakingRate]);
 
   const handleDownloadReceipt = useCallback(async () => {
     if (!analysis?.analysis_id) return;

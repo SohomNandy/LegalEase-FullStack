@@ -84,7 +84,18 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 # Serve Static Assets
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
+expo_dir = STATIC_DIR / "_expo"
+if expo_dir.exists():
+    app.mount("/_expo", StaticFiles(directory=str(expo_dir)), name="expo_static")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def get_favicon():
+    fav = STATIC_DIR / "favicon.ico"
+    if fav.exists():
+        return FileResponse(str(fav))
+    return JSONResponse(status_code=404, content={})
 
 
 # Main Screen (#48)
@@ -106,6 +117,15 @@ app.include_router(voice.router)
 app.include_router(metadata.router)
 app.include_router(setup.router)
 app.include_router(conversation.router)
+
+
+@app.get("/{full_path:path}", response_class=FileResponse, include_in_schema=False)
+def catchall_spa(full_path: str):
+    file_path = STATIC_DIR / full_path
+    if file_path.is_file():
+        return FileResponse(str(file_path))
+    index_html = STATIC_DIR / "index.html"
+    return FileResponse(str(index_html), media_type="text/html")
 
 
 @app.on_event("startup")

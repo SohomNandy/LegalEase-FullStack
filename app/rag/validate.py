@@ -9,6 +9,7 @@ from app.rag.prompts import (
     TRANSLATE_TO_ENGLISH_SYSTEM,
 )
 from app.rag.retrieve import retrieve_constitution_articles, retrieve_case_judgments
+from app.lang.detect import SUPPORTED_LANGUAGES
 from app.selection.model_selector import get_selected_config
 from app.verify.records import (
     get_case_record_by_id,
@@ -85,17 +86,46 @@ def translate_from_english(text: str, output_lang: str = "en") -> Dict[str, Any]
     system = TRANSLATE_FROM_ENGLISH_SYSTEM.format(output_lang=output_lang)
     prompt = f"Translate the following legal guidance text to {output_lang}:\n{text}"
 
-    try:
-        translated = groq_chat_completion(
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            model=model_id,
-            temperature=0.1,
-        )
-    except Exception as e:
-        if "429" in str(e) or "Rate limit" in str(e):
-            translated = text
-        else:
-            raise
+    translated = None
+    for attempt in range(3):
+        try:
+            translated = groq_chat_completion(
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                model=model_id,
+                temperature=0.1,
+            )
+            if translated:
+                break
+        except Exception as e:
+            if attempt < 2 and ("429" in str(e) or "Rate limit" in str(e)):
+                import time
+                time.sleep(3.0 * (attempt + 1))
+                continue
+            raise RuntimeError(f"TRANSLATION_FAILED: Translation to {output_lang} failed: {e}")
+
+    if not translated:
+        raise RuntimeError(f"TRANSLATION_FAILED: Translation to {output_lang} produced empty output.")
+
+    # Script check: verify output is in the expected Indic script
+    target_script = SUPPORTED_LANGUAGES.get(output_lang, {}).get("script", "Latin")
+    if target_script != "Latin":
+        from app.lang.detect import detect_script
+        actual_script = detect_script(translated)
+        if actual_script != target_script:
+            # Attempt strict script translation retry once
+            try:
+                strict_prompt = f"Translate the following text into {output_lang} using {target_script} script ONLY. Do not use English:\n{text}"
+                retry_out = groq_chat_completion(
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": strict_prompt}],
+                    model=model_id,
+                    temperature=0.0,
+                )
+                if detect_script(retry_out) == target_script:
+                    translated = retry_out
+                else:
+                    raise RuntimeError(f"TRANSLATION_FAILED: Translated text not in {target_script} script.")
+            except Exception as e:
+                raise RuntimeError(f"TRANSLATION_FAILED: Translation script mismatch: {e}")
 
     # Post-translation check: Article numbers and case names must be preserved
     source_articles = ARTICLE_REGEX.findall(text)

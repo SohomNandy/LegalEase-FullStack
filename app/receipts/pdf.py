@@ -221,3 +221,105 @@ def generate_pdf_receipt(analysis_data: Dict[str, Any]) -> Tuple[str, str, bytes
         conn.close()
 
     return receipt_id, filename, pdf_bytes
+
+
+def generate_brief_pdf(brief_data: Dict[str, Any]) -> bytes:
+    """Generates a structured A4 text-based Legal Brief PDF with verified authorities."""
+    lang = brief_data.get("lang", "en")
+    font_name = FONT_MAP.get(lang, ("NotoSans", None))[0]
+
+    pdf = LegalReceiptPDF(lang=lang)
+    pdf.add_page()
+
+    title = brief_data.get("title") or "Legal Brief"
+    matter = brief_data.get("matter") or ""
+    issue = brief_data.get("issue") or ""
+    notes = brief_data.get("notes") or ""
+    ai_analysis = brief_data.get("ai_analysis") or ""
+    authorities = brief_data.get("authorities") or []
+
+    # Title & Metadata
+    pdf.set_font("NotoSans", "", 14)
+    pdf.set_text_color(11, 93, 84)
+    pdf.cell(pdf.epw, 8, clean_pdf_str(f"MATTER: {title.upper()}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("NotoSans", "", 9)
+    pdf.set_text_color(80, 80, 80)
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    pdf.cell(pdf.epw, 5, clean_pdf_str(f"Date: {now_str} | Verified Legal Brief"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(3)
+
+    if matter:
+        pdf.set_font("NotoSans", "", 10)
+        pdf.set_text_color(20, 35, 31)
+        pdf.cell(pdf.epw, 6, clean_pdf_str(f"Matter Context: {matter}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(1)
+
+    # Issue
+    if issue:
+        pdf.set_font("NotoSans", "", 11)
+        pdf.set_text_color(11, 93, 84)
+        pdf.cell(pdf.epw, 6, clean_pdf_str("LEGAL ISSUE:"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font(font_name, "", 9)
+        pdf.set_text_color(20, 35, 31)
+        pdf.multi_cell(pdf.epw, 4.5, clean_pdf_str(issue))
+        pdf.ln(2)
+
+    # AI Analysis
+    if ai_analysis:
+        pdf.set_font("NotoSans", "", 11)
+        pdf.set_text_color(11, 93, 84)
+        pdf.cell(pdf.epw, 6, clean_pdf_str("ANALYSIS & APPLICABLE LAWS:"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font(font_name, "", 9)
+        pdf.set_text_color(20, 35, 31)
+        pdf.multi_cell(pdf.epw, 4.5, clean_pdf_str(ai_analysis))
+        pdf.ln(2)
+
+    # Authorities
+    if authorities:
+        pdf.set_font("NotoSans", "", 11)
+        pdf.set_text_color(11, 93, 84)
+        pdf.cell(pdf.epw, 6, clean_pdf_str("VERIFIED AUTHORITIES CITED:"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        for auth in authorities:
+            pdf.ln(1)
+            pdf.set_font("NotoSans", "", 9)
+            pdf.set_text_color(11, 93, 84)
+            a_title = auth.get("title") or auth.get("citation") or "Authority"
+            pdf.cell(pdf.epw, 5, clean_pdf_str(f"- {a_title}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+            prov = auth.get("provenance") or ""
+            date_snap = auth.get("dataset_as_of") or "2026-11-23"
+            if prov:
+                pdf.set_font("NotoSans", "", 7.5)
+                pdf.set_text_color(100, 100, 100)
+                pdf.cell(pdf.epw, 4, clean_pdf_str(f"  Provenance: {prov} | Snapshot: {date_snap}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+            excerpt = auth.get("excerpt") or ""
+            if excerpt:
+                pdf.set_font("NotoSans", "", 8)
+                pdf.set_text_color(40, 40, 40)
+                pdf.multi_cell(pdf.epw, 4, clean_pdf_str(f'  Verbatim excerpt: "{excerpt}"'))
+
+    # Notes
+    if notes:
+        pdf.ln(2)
+        pdf.set_font("NotoSans", "", 11)
+        pdf.set_text_color(11, 93, 84)
+        pdf.cell(pdf.epw, 6, clean_pdf_str("NOTES & INSTRUCTIONS:"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font(font_name, "", 9)
+        pdf.set_text_color(20, 35, 31)
+        pdf.multi_cell(pdf.epw, 4.5, clean_pdf_str(notes))
+
+    # Disclaimer
+    pdf.ln(4)
+    if pdf.get_y() > 250:
+        pdf.add_page()
+    pdf.set_font("NotoSans", "", 7.5)
+    pdf.set_text_color(110, 110, 110)
+    disclaimer = (
+        "DISCLAIMER: This legal brief is generated for professional information purposes. "
+        "All statutory provisions and precedents cited are derived from verified official snapshots. "
+        "Not a substitute for formal judicial pleadings."
+    )
+    pdf.multi_cell(pdf.epw, 3.5, clean_pdf_str(disclaimer))
+
+    return bytes(pdf.output())

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   SafeAreaView,
   FlatList,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -59,6 +60,29 @@ export default function LawyerSearchScreen() {
   const [micRecording, setMicRecording] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [emptyCollection, setEmptyCollection] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const savedTab = window.sessionStorage.getItem('lawyer_tab');
+        const savedQuery = window.sessionStorage.getItem('lawyer_query');
+        const savedFilter = window.sessionStorage.getItem('lawyer_filter');
+        if (savedTab === 'constitution' || savedTab === 'cases') setTab(savedTab as Tab);
+        if (savedQuery) setQuery(savedQuery);
+        if (savedFilter) setArticlesFilter(savedFilter);
+      } catch {}
+    }
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem('lawyer_tab', tab);
+        window.sessionStorage.setItem('lawyer_query', query);
+        window.sessionStorage.setItem('lawyer_filter', articlesFilter);
+      } catch {}
+    }
+  }, [tab, query, articlesFilter]);
 
   const handleSearch = useCallback(async () => {
     const q = query.trim();
@@ -150,7 +174,7 @@ export default function LawyerSearchScreen() {
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
             style={[styles.backBtn, neo.raisedSm]}
             accessibilityRole="button"
             accessibilityLabel="Go back"

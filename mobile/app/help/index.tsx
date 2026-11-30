@@ -46,8 +46,10 @@ export default function HelpScreen() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [micDenied, setMicDenied] = useState(false);
+  const [recordingSecs, setRecordingSecs] = useState(0);
 
   const statusTimer = useRef<any>(null);
+  const recordingTimer = useRef<any>(null);
 
   useEffect(() => {
     if (params.sampleText) {
@@ -58,8 +60,23 @@ export default function HelpScreen() {
   useEffect(() => {
     return () => {
       if (statusTimer.current) clearInterval(statusTimer.current);
+      if (recordingTimer.current) clearInterval(recordingTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (micState === 'recording') {
+      setRecordingSecs(0);
+      recordingTimer.current = setInterval(() => {
+        setRecordingSecs((s) => s + 1);
+      }, 1000);
+    } else {
+      if (recordingTimer.current) {
+        clearInterval(recordingTimer.current);
+        recordingTimer.current = null;
+      }
+    }
+  }, [micState]);
 
   const sampleChips = [
     { key: 'rental', label: t('home.sample.rental'), queryKey: 'sample.q.rental' },
@@ -267,12 +284,39 @@ export default function HelpScreen() {
                   : 'Tap to speak your legal issue'
               }
             />
-            <Text style={[typography.caption(lang), styles.micLabel]}>
-              {statusMessage ||
-                (micState === 'recording'
-                  ? 'Recording... Tap when finished'
-                  : 'Tap the mic to describe what happened')}
-            </Text>
+
+            {micState === 'recording' ? (
+              <View style={styles.recordingStatusBox}>
+                <View style={styles.recordingRow}>
+                  <View style={styles.recordingDot} />
+                  <Text style={[typography.body(lang), styles.recordingTimerText]}>
+                    Listening... {Math.floor(recordingSecs / 60)}:{(recordingSecs % 60).toString().padStart(2, '0')}
+                  </Text>
+                </View>
+                <Text style={[typography.caption(lang), styles.recordingHint]}>
+                  Speak now in your language. Tap mic again when finished.
+                </Text>
+              </View>
+            ) : micState === 'processing' ? (
+              <Text style={[typography.body(lang), styles.processingText]}>
+                {statusMessage || 'Transcribing speech & analyzing legal rights...'}
+              </Text>
+            ) : (
+              <Text style={[typography.caption(lang), styles.micLabel]}>
+                Tap the mic to describe what happened
+              </Text>
+            )}
+
+            {micState === 'recording' && (
+              <View style={[styles.interimTranscriptCard, neo.pressed]}>
+                <Text style={[typography.caption(lang), styles.interimHeader]}>
+                  Live Transcript:
+                </Text>
+                <Text style={[typography.body(lang), styles.interimText]}>
+                  {textInput ? `${textInput} ▌` : 'Listening to your voice...'}
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* Multiline Text Input */}
@@ -375,6 +419,55 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontWeight: '600',
     minHeight: 24,
+  },
+  recordingStatusBox: {
+    alignItems: 'center',
+    marginTop: 12,
+    gap: 4,
+  },
+  recordingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recordingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: theme.danger,
+  },
+  recordingTimerText: {
+    color: theme.danger,
+    fontWeight: '700',
+  },
+  recordingHint: {
+    color: theme.inkMuted,
+    textAlign: 'center',
+  },
+  processingText: {
+    marginTop: 12,
+    color: theme.primary,
+    textAlign: 'center',
+    fontWeight: '600',
+    minHeight: 24,
+  },
+  interimTranscriptCard: {
+    marginTop: 14,
+    width: '100%',
+    padding: 12,
+    borderRadius: theme.radius.input,
+    backgroundColor: theme.primaryTint,
+    borderWidth: 1,
+    borderColor: theme.outline,
+  },
+  interimHeader: {
+    color: theme.inkMuted,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  interimText: {
+    color: theme.ink,
+    lineHeight: 22,
   },
   inputSection: {
     marginVertical: 14,

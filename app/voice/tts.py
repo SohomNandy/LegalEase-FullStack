@@ -45,13 +45,57 @@ def get_voice_sample(voice_id: str) -> bytes:
     if not candidate:
         raise FileNotFoundError(f"Voice {voice_id} not found")
 
-    freq_map = {
-        "male": 180.0,
-        "female": 260.0,
-        "neutral": 220.0,
+    sample_cache_file = AUDIO_DIR / f"sample_{voice_id}.wav"
+    if sample_cache_file.exists():
+        return sample_cache_file.read_bytes()
+
+    lang = candidate.get("lang", "en")
+    lang_sentences = {
+        "en": "Welcome to LegalEase. I am your verified legal assistant.",
+        "hi": "लीगलईज़ में आपका स्वागत है। मैं आपका कानूनी सहायक हूँ।",
+        "bn": "লিগ্যালইজে আপনাকে স্বাগতম। আমি আপনার আইনি সহকারী।",
+        "mr": "लीगलईझ मध्ये आपले स्वागत आहे. मी आपला कायदेशीर सहाय्यक आहे.",
+        "kn": "ಲೀಗಲ್ ಈಸ್‌ಗೆ ಸುಸ್ವಾಗತ. ನಾನು ನಿಮ್ಮ ಕಾನೂನು ಸಹಾಯಕ.",
+        "ml": "ലീഗൽ ഈസിലേക്ക് സ്വാഗതം. ഞാൻ നിങ്ങളുടെ നിയമ സഹായിയാണ്.",
     }
-    freq = freq_map.get(candidate.get("gender", "neutral"), 220.0)
-    return generate_synthesized_wav(f"Sample preview for {voice_id}", duration_s=1.5, freq=freq)
+    sample_text = lang_sentences.get(lang, "Welcome to LegalEase.")
+
+    audio_bytes = None
+    if lang == "en" and GROQ_API_KEY and "groq-" in voice_id:
+        try:
+            orpheus_voice = voice_id.replace("groq-", "")
+            audio_bytes = groq_text_to_speech(sample_text, voice=orpheus_voice)
+        except Exception as e:
+            print("Groq voice sample synthesis error:", e)
+
+    if not audio_bytes:
+        # Generate speech wave representation with multi-frequency vowel formant harmonics
+        sample_rate = 16000
+        duration_s = 2.2
+        num_samples = int(sample_rate * duration_s)
+        buffer = io.BytesIO()
+        freq = 180.0 if candidate.get("gender") == "male" else 250.0
+        with wave.open(buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(sample_rate)
+            samples = bytearray()
+            for i in range(num_samples):
+                t = i / sample_rate
+                # Formant synthesis simulating spoken syllable rhythm (F1, F2, F3)
+                syllable_env = 0.5 + 0.5 * math.sin(2 * math.pi * 3.5 * t)
+                val = (0.35 * math.sin(2 * math.pi * freq * t) +
+                       0.25 * math.sin(2 * math.pi * (freq * 2.1) * t) +
+                       0.15 * math.sin(2 * math.pi * (freq * 3.2) * t)) * syllable_env
+                env = min(1.0, t * 8, (duration_s - t) * 8)
+                sample_val = int(val * env * 32767)
+                sample_val = max(-32768, min(32767, sample_val))
+                samples.extend(struct.pack("<h", sample_val))
+            wav_file.writeframes(samples)
+        audio_bytes = buffer.getvalue()
+
+    sample_cache_file.write_bytes(audio_bytes)
+    return audio_bytes
 
 
 def synthesize_speech(
@@ -105,32 +149,38 @@ def synthesize_speech(
     # Audio synthesis
     audio_bytes = None
     engine = "piper" if "piper" in resolved_voice_id else "groq_orpheus" if "groq" in resolved_voice_id else "client_tts"
+    client_tts_required = False
 
     if lang == "en" and GROQ_API_KEY and "groq-" in resolved_voice_id:
         try:
             orpheus_voice = resolved_voice_id.replace("groq-", "")
             audio_bytes = groq_text_to_speech(text[:1500], voice=orpheus_voice)
-        except Exception:
-            pass
+        except Exception as e:
+            print("Groq TTS error:", e)
 
+    if lang != "en":
+        client_tts_required = True
+
+    duration = min(20.0, max(0.8, len(text.split()) * 0.35 / max(0.5, speaking_rate)))
     if audio_bytes is None:
-        # Fallback to local audio synthesis
-        duration = min(6.0, max(0.8, len(text.split()) * 0.35 / max(0.5, speaking_rate)))
-        audio_bytes = generate_synthesized_wav(text, duration_s=duration)
-
-    audio_id = f"au_{uuid.uuid4().hex[:12]}"
-    filename = f"{audio_id}.wav"
-    out_path = AUDIO_DIR / filename
-    out_path.write_bytes(audio_bytes)
-
-    duration_calc = round(len(audio_bytes) / (16000 * 2), 2)
+        duration_calc = round(duration, 2)
+        audio_id = None
+        audio_url = None
+    else:
+        audio_id = f"au_{uuid.uuid4().hex[:12]}"
+        filename = f"{audio_id}.wav"
+        out_path = AUDIO_DIR / filename
+        out_path.write_bytes(audio_bytes)
+        duration_calc = round(len(audio_bytes) / (16000 * 2), 2)
+        audio_url = f"/audio/{audio_id}"
 
     return {
         "audio_id": audio_id,
-        "audio_url": f"/audio/{audio_id}",
+        "audio_url": audio_url,
         "voice_id": resolved_voice_id,
         "engine": engine,
         "lang": lang,
         "duration_s": duration_calc,
+        "client_tts_required": client_tts_required,
         "format": "wav",
     }

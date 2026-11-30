@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import STATIC_DIR
 from app.routers import (
+    conversation,
     datasets,
     health,
     ingest,
@@ -104,6 +105,7 @@ app.include_router(pipeline.router)
 app.include_router(voice.router)
 app.include_router(metadata.router)
 app.include_router(setup.router)
+app.include_router(conversation.router)
 
 
 @app.on_event("startup")

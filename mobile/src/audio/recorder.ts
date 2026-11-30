@@ -103,28 +103,43 @@ export async function startAudioRecording(
         recognition.interimResults = true;
         recognition.lang = getWebSpeechLang(langCode);
 
+        let isListening = true;
+
         recognition.onresult = (event: any) => {
           let interim = '';
           let final = '';
           for (let i = 0; i < event.results.length; ++i) {
             if (event.results[i].isFinal) {
-              final += event.results[i][0].transcript;
+              final += event.results[i][0].transcript + ' ';
             } else {
               interim += event.results[i][0].transcript;
             }
           }
-          const text = (final || interim).trim();
+          const text = (final + interim).trim();
           if (text) {
             onLiveTranscript(text, Boolean(final));
           }
         };
 
-        recognition.onerror = () => {
-          // Keep recording audio even if speech recognition engine fails
+        recognition.onerror = (e: any) => {
+          // If no speech or network issue, don't crash
+          console.warn('Speech recognition warning:', e?.error);
+        };
+
+        recognition.onend = () => {
+          // Restart recognition if user is still recording
+          if (isListening && webMediaRecorder && webMediaRecorder.state === 'recording') {
+            try {
+              recognition.start();
+            } catch {}
+          }
         };
 
         recognition.start();
         webSpeechRecognition = recognition;
+        (recognition as any)._setIsListening = (val: boolean) => {
+          isListening = val;
+        };
       } catch (err) {
         console.warn('Web Speech Recognition init error:', err);
       }
@@ -219,7 +234,10 @@ export async function stopAudioRecording(): Promise<RecordedAudio | null> {
       webMediaRecorder = null;
     }
     if (webSpeechRecognition) {
-      try { webSpeechRecognition.stop(); } catch {}
+      try {
+        (webSpeechRecognition as any)?._setIsListening?.(false);
+        webSpeechRecognition.stop();
+      } catch {}
       webSpeechRecognition = null;
     }
     throw new Error('TOO_SHORT');
@@ -228,6 +246,7 @@ export async function stopAudioRecording(): Promise<RecordedAudio | null> {
   // Stop web speech recognition if running
   if (webSpeechRecognition) {
     try {
+      (webSpeechRecognition as any)?._setIsListening?.(false);
       webSpeechRecognition.stop();
     } catch {}
     webSpeechRecognition = null;

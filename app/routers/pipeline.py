@@ -95,25 +95,63 @@ class ReceiptRequest(BaseModel):
     analysis_id: str
 
 
+class AuthorityItem(BaseModel):
+    kind: Optional[str] = "article"
+    title: Optional[str] = ""
+    citation: Optional[str] = ""
+    provenance: Optional[str] = None
+    excerpt: Optional[str] = ""
+    dataset_as_of: Optional[str] = "2026-11-23"
+
+
+class BriefPdfRequest(BaseModel):
+    title: Optional[str] = "Legal Brief"
+    matter: Optional[str] = ""
+    issue: Optional[str] = ""
+    notes: Optional[str] = ""
+    ai_analysis: Optional[str] = ""
+    authorities: Optional[List[AuthorityItem]] = []
+    lang: Optional[str] = "en"
+
+
+@router.post("/brief/pdf")
+def post_brief_pdf(req: BriefPdfRequest):
+    from app.receipts.pdf import generate_brief_pdf
+    pdf_bytes = generate_brief_pdf(req.dict())
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="legal_brief.pdf"'},
+    )
+
+
 @router.post("/transcribe")
 async def post_transcribe(
-    audio: UploadFile = File(...),
+    audio: Optional[UploadFile] = File(None),
+    file: Optional[UploadFile] = File(None),
     language: Optional[str] = Form(None),
 ):
+    upload = audio or file
+    if not upload:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "AUDIO_REQUIRED", "message": "Audio file required."},
+        )
+
     if not GROQ_API_KEY:
         raise HTTPException(
             status_code=503,
             detail={"code": "KEY_NOT_SET", "message": "GROQ_API_KEY is not set", "needs": "GROQ_API_KEY"},
         )
 
-    filename = audio.filename or "recording.webm"
+    filename = upload.filename or "recording.webm"
     ext = Path(filename).suffix.lower()
     if ext in (".txt", ".pdf", ".exe", ".py"):
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Audio file required."})
     if not ext:
         filename = f"{filename}.webm"
 
-    content = await audio.read()
+    content = await upload.read()
     if len(content) < 50:
         raise HTTPException(status_code=422, detail={"code": "AUDIO_EMPTY", "message": "Audio recording is empty."})
     if len(content) > 25 * 1024 * 1024:
@@ -212,12 +250,26 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
         raise HTTPException(status_code=422, detail={"code": "TEXT_REQUIRED", "message": "Provide text or valid transcript_id."})
 
     # Detect language
-    try:
-        lang_det = detect_language(raw_text)
-    except ValueError:
-        raise HTTPException(status_code=422, detail={"code": "UNSUPPORTED_LANGUAGE", "message": "Unsupported language."})
+    from app.lang.detect import detect_script
+    detected_script = detect_script(raw_text)
+    if detected_script in ("Devanagari", "Bengali", "Kannada", "Malayalam"):
+        # Ground-truth script override: if text is Indic script, never treat as English
+        try:
+            lang_det = detect_language(raw_text)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"code": "UNSUPPORTED_LANGUAGE", "message": "Unsupported language."})
+        input_lang = lang_det["language"]
+    elif req.input_lang == "auto":
+        try:
+            lang_det = detect_language(raw_text)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"code": "UNSUPPORTED_LANGUAGE", "message": "Unsupported language."})
+        input_lang = lang_det["language"]
+    else:
+        norm_map = {"hindi": "hi", "bengali": "bn", "marathi": "mr", "kannada": "kn", "malayalam": "ml", "english": "en"}
+        input_lang = norm_map.get(req.input_lang.lower(), req.input_lang.lower())
+        lang_det = {"language": input_lang, "script": detected_script, "confidence": 1.0}
 
-    input_lang = lang_det["language"]
     target_output_lang = input_lang if req.output_lang == "same" else req.output_lang
 
     # Rule R6: Reply language mismatch check
@@ -343,8 +395,18 @@ def post_analyze_issue(req: AnalyzeIssueRequest):
     )
 
     # Translate output to user's reply language
-    trans_out = translate_from_english(guidance_en, output_lang=target_output_lang)
-    guidance_localized = trans_out.get("translated_text") or guidance_en
+    try:
+        trans_out = translate_from_english(guidance_en, output_lang=target_output_lang)
+        guidance_localized = trans_out.get("translated_text")
+        if not guidance_localized and target_output_lang != "en":
+            raise RuntimeError(f"Translation to {target_output_lang} produced empty text.")
+    except Exception as trans_err:
+        if target_output_lang != "en":
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "TRANSLATION_FAILED", "message": f"Failed to translate guidance into {target_output_lang}: {trans_err}"}
+            )
+        guidance_localized = guidance_en
 
     # Build Sources block in code (never by LLM)
     sources = []

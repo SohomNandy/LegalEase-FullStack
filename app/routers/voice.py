@@ -195,6 +195,8 @@ async def post_voice_analyze(
     voice_id: Optional[str] = Form(None),
     confirm_low_confidence: bool = Form(True),
     speak: bool = Form(True),
+    input_lang: Optional[str] = Form("auto"),
+    output_lang: Optional[str] = Form("same"),
 ):
     if not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail={"code": "KEY_NOT_SET", "message": "GROQ_API_KEY is not set", "needs": "GROQ_API_KEY"})
@@ -216,7 +218,9 @@ async def post_voice_analyze(
         raise HTTPException(status_code=502, detail={"code": "STT_ERROR", "message": str(e)})
 
     text = trans_res.get("text", "").strip()
-    det_lang = trans_res.get("language", "en")
+    from app.lang.detect import detect_language
+    text_lang_det = detect_language(text)
+    det_lang = text_lang_det["language"] if (not input_lang or input_lang == "auto") else input_lang
     avg_logprob = trans_res.get("segments", [{}])[0].get("avg_logprob", -0.3) if "segments" in trans_res else -0.3
 
     if confirm_low_confidence and avg_logprob < -0.8:
@@ -233,7 +237,7 @@ async def post_voice_analyze(
         user_id=user_id,
         text=text,
         input_lang=det_lang,
-        output_lang="same",
+        output_lang=output_lang or "same",
         consent_to_store=True,
     )
     analysis_res = post_analyze_issue(req)

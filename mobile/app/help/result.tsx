@@ -9,6 +9,7 @@ import {
   Linking,
   Alert,
   AccessibilityInfo,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -228,6 +229,22 @@ export default function ResultScreen() {
     try {
       const { download_url } = await createReceipt(analysis.analysis_id);
       const resolvedUrl = fixHost(download_url);
+
+      if (Platform.OS === 'web') {
+        const response = await fetch(resolvedUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = `receipt_${analysis.analysis_id}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(blobUrl);
+        soundEffects.play('download');
+        return;
+      }
 
       const dest = FileSystem.cacheDirectory + `receipt_${analysis.analysis_id}.pdf`;
       const dl = await FileSystem.downloadAsync(resolvedUrl, dest);

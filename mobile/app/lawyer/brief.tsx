@@ -7,9 +7,20 @@ import {
   SafeAreaView,
   TouchableOpacity,
   Alert,
+  Platform,
+  Switch,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Trash2, FileText, Printer, AlertTriangle } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Trash2,
+  FileText,
+  Printer,
+  AlertTriangle,
+  Mic,
+  MicOff,
+  Volume2,
+} from 'lucide-react-native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { theme } from '@/theme/tokens';
@@ -21,12 +32,24 @@ import { NeoButton } from '@/ui/NeoButton';
 import { Banner } from '@/ui/Banner';
 import { useTranslation } from '@/i18n';
 import { useSessionStore, BriefItem } from '@/state/session';
-import { analyzeIssue } from '@/api/endpoints';
+import { analyzeIssue, transcribeAudio } from '@/api/endpoints';
+import { getActiveBaseUrl } from '@/api/client';
 import { useSettingsStore } from '@/state/settings';
 import { soundEffects } from '@/audio/sounds';
+import { speakWithDeviceTts } from '@/audio/clientTts';
+import {
+  requestMicPermissions,
+  startAudioRecording,
+  stopAudioRecording,
+  cleanupAudioFile,
+  appendAudioToFormData,
+  RecordedAudio,
+} from '@/audio/recorder';
 
 const DISCLAIMER =
   'DISCLAIMER: This brief is for informational purposes only and does not constitute legal advice. All cited authorities are from verified sources. Please consult a qualified legal professional before taking any action.';
+
+type DictateField = 'title' | 'issue' | 'notes';
 
 export default function LawyerBriefScreen() {
   const router = useRouter();
@@ -35,6 +58,7 @@ export default function LawyerBriefScreen() {
   const removeBriefItem = useSessionStore((s) => s.removeBriefItem);
   const userId = useSettingsStore((s) => s.userId);
   const consentToStore = useSettingsStore((s) => s.consentToStore);
+  const speakingRate = useSettingsStore((s) => s.speakingRate);
 
   const [matterTitle, setMatterTitle] = useState('');
   const [issueText, setIssueText] = useState('');
@@ -42,7 +66,51 @@ export default function LawyerBriefScreen() {
   const [aiAnalysis, setAiAnalysis] = useState('');
   const [loadingAi, setLoadingAi] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [readingAloud, setReadingAloud] = useState(false);
+  const [autoReadout, setAutoReadout] = useState(false);
+  const [recordingField, setRecordingField] = useState<DictateField | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleDictate = useCallback(
+    async (field: DictateField) => {
+      if (recordingField) {
+        setRecordingField(null);
+        return;
+      }
+      const granted = await requestMicPermissions();
+      if (!granted) {
+        setErrorMsg('Microphone permission required for dictation.');
+        return;
+      }
+      setRecordingField(field);
+      let audio: RecordedAudio | null = null;
+      try {
+        await startAudioRecording();
+        await new Promise((r) => setTimeout(r, 4000));
+        audio = await stopAudioRecording();
+        if (!audio) return;
+
+        const fd = new FormData();
+        appendAudioToFormData(fd, 'audio', audio);
+        const res = await transcribeAudio(fd);
+        if (res && res.text) {
+          if (field === 'title') {
+            setMatterTitle((prev) => (prev ? `${prev} ${res.text}` : res.text));
+          } else if (field === 'issue') {
+            setIssueText((prev) => (prev ? `${prev} ${res.text}` : res.text));
+          } else if (field === 'notes') {
+            setNotes((prev) => (prev ? `${prev} ${res.text}` : res.text));
+          }
+        }
+      } catch (err: any) {
+        setErrorMsg(err.message || 'Dictation failed.');
+      } finally {
+        if (audio) cleanupAudioFile(audio);
+        setRecordingField(null);
+      }
+    },
+    [recordingField]
+  );
 
   const handleInsertAiAnalysis = useCallback(async () => {
     if (!issueText.trim()) {
@@ -59,23 +127,57 @@ export default function LawyerBriefScreen() {
         output_lang: 'same',
         consent_to_store: consentToStore,
       });
-      setAiAnalysis(res.final_guidance_localized || '');
+      const guidance = res.final_guidance_localized || '';
+      setAiAnalysis(guidance);
+      if (autoReadout && guidance) {
+        speakWithDeviceTts(guidance, 'en', speakingRate);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'AI analysis failed.');
     } finally {
       setLoadingAi(false);
     }
-  }, [issueText, userId, consentToStore]);
+  }, [issueText, userId, consentToStore, autoReadout, speakingRate]);
+
+  const handleReadBriefAloud = useCallback(async () => {
+    const parts: string[] = [];
+    if (matterTitle) parts.push(`Matter title: ${matterTitle}.`);
+    if (issueText) parts.push(`Issue: ${issueText}.`);
+    if (briefItems.length > 0) {
+      parts.push(`Authorities: ${briefItems.map((b) => b.title).join(', ')}.`);
+    }
+    if (aiAnalysis) parts.push(`AI Analysis: ${aiAnalysis}.`);
+    if (notes) parts.push(`Notes: ${notes}.`);
+
+    const fullText = parts.join(' ');
+    if (!fullText.trim()) {
+      setErrorMsg('Brief has no content to read.');
+      return;
+    }
+
+    setReadingAloud(true);
+    try {
+      await speakWithDeviceTts(fullText, 'en', speakingRate);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Readout failed.');
+    } finally {
+      setReadingAloud(false);
+    }
+  }, [matterTitle, issueText, briefItems, aiAnalysis, notes, speakingRate]);
 
   const buildHtml = useCallback(() => {
-    const authoritiesHtml = briefItems.map((item) => `
+    const authoritiesHtml = briefItems
+      .map(
+        (item) => `
       <div class="authority">
         <h3>${item.title}</h3>
         <p class="citation"><em>${item.citation}</em></p>
         <p class="provenance">Source: ${item.provenance}</p>
         <blockquote>${item.excerpt}…</blockquote>
       </div>
-    `).join('');
+    `
+      )
+      .join('');
 
     return `<!DOCTYPE html>
 <html>
@@ -117,20 +219,57 @@ export default function LawyerBriefScreen() {
     setExporting(true);
     setErrorMsg(null);
     try {
-      const { uri } = await Print.printToFileAsync({ html: buildHtml() });
-      soundEffects.play('download');
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+      const base = getActiveBaseUrl();
+      const payload = {
+        title: matterTitle || 'Legal Brief',
+        issue: issueText || '(Not specified)',
+        authorities: briefItems.map((item) => ({
+          title: item.title,
+          citation: item.citation,
+          provenance: item.provenance,
+          excerpt: item.excerpt,
+        })),
+        notes: notes || undefined,
+        ai_analysis: aiAnalysis || undefined,
+        user_id: userId,
+      };
+
+      if (Platform.OS === 'web') {
+        const res = await fetch(`${base}/brief/pdf`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          throw new Error(`Export failed (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        const blobUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = `${(matterTitle || 'legal_brief').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(blobUrl);
+        soundEffects.play('download');
       } else {
-        setErrorMsg('Sharing is not available on this device.');
+        // Native export via printToFile
+        const { uri } = await Print.printToFileAsync({ html: buildHtml() });
+        soundEffects.play('download');
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+        } else {
+          setErrorMsg('Sharing is not available on this device.');
+        }
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Export failed.');
     } finally {
       setExporting(false);
     }
-  }, [buildHtml]);
+  }, [matterTitle, issueText, briefItems, notes, aiAnalysis, userId, buildHtml]);
 
   const handleRemoveItem = (id: string) => {
     Alert.alert('Remove from brief?', '', [
@@ -144,7 +283,7 @@ export default function LawyerBriefScreen() {
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/lawyer'))}
             style={[styles.backBtn, neo.raisedSm]}
             accessibilityRole="button"
             accessibilityLabel="Go back"
@@ -163,33 +302,82 @@ export default function LawyerBriefScreen() {
             text="All text in this brief is written by you. AI analysis is optional and must be explicitly requested."
           />
 
+          {/* Matter title with mic */}
           <NeoInput
             value={matterTitle}
             onChangeText={setMatterTitle}
             placeholder="Matter title (e.g. Tenant eviction — Mumbai 2024)"
             accessibilityLabel="Matter title"
+            rightSlot={
+              <TouchableOpacity
+                onPress={() => handleDictate('title')}
+                style={styles.micSlotBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Dictate matter title"
+              >
+                <Mic
+                  size={18}
+                  color={recordingField === 'title' ? theme.danger : theme.inkMuted}
+                />
+              </TouchableOpacity>
+            }
             style={styles.input}
           />
 
+          {/* Issue with mic */}
           <NeoInput
             value={issueText}
             onChangeText={setIssueText}
             multiline
             placeholder="Describe the legal issue in your own words..."
             accessibilityLabel="Legal issue"
+            rightSlot={
+              <TouchableOpacity
+                onPress={() => handleDictate('issue')}
+                style={styles.micSlotBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Dictate legal issue"
+              >
+                <Mic
+                  size={18}
+                  color={recordingField === 'issue' ? theme.danger : theme.inkMuted}
+                />
+              </TouchableOpacity>
+            }
             style={[styles.input, { minHeight: 100 }]}
           />
 
-          <NeoButton
-            label="Insert AI Analysis (Optional)"
-            tone="neutral"
-            loading={loadingAi}
-            onPress={handleInsertAiAnalysis}
-            style={styles.aiBtn}
-          />
+          {/* AI Analysis and Auto-readout toggle */}
+          <View style={styles.aiControlsRow}>
+            <View style={{ flex: 1 }}>
+              <NeoButton
+                label="Insert AI Analysis (Optional)"
+                tone="neutral"
+                loading={loadingAi}
+                onPress={handleInsertAiAnalysis}
+                style={styles.aiBtn}
+              />
+            </View>
+            <View style={styles.autoReadoutRow}>
+              <Text style={[typography.caption('en'), { color: theme.inkMuted, marginRight: 6 }]}>
+                Auto-read
+              </Text>
+              <Switch
+                value={autoReadout}
+                onValueChange={setAutoReadout}
+                trackColor={{ false: theme.outline, true: theme.primary }}
+              />
+            </View>
+          </View>
+
           {aiAnalysis !== '' && (
             <NeoCard style={styles.aiCard}>
-              <Text style={[typography.caption('en'), { color: theme.primary, fontWeight: '700', marginBottom: 6 }]}>
+              <Text
+                style={[
+                  typography.caption('en'),
+                  { color: theme.primary, fontWeight: '700', marginBottom: 6 },
+                ]}
+              >
                 AI Analysis (informational only)
               </Text>
               <Text style={[typography.body('en'), { color: theme.ink, lineHeight: 22 }]}>
@@ -220,7 +408,9 @@ export default function LawyerBriefScreen() {
           {briefItems.map((item) => (
             <NeoCard key={item.id} style={styles.authorityCard}>
               <View style={styles.authorityHeader}>
-                <Text style={[typography.body('en'), { color: theme.ink, fontWeight: '700', flex: 1 }]}>
+                <Text
+                  style={[typography.body('en'), { color: theme.ink, fontWeight: '700', flex: 1 }]}
+                >
                   {item.title}
                 </Text>
                 <TouchableOpacity
@@ -232,21 +422,43 @@ export default function LawyerBriefScreen() {
                   <Trash2 size={16} color={theme.danger} />
                 </TouchableOpacity>
               </View>
-              <Text style={[typography.caption('en'), { color: theme.inkMuted, fontStyle: 'italic', marginTop: 2 }]}>
+              <Text
+                style={[
+                  typography.caption('en'),
+                  { color: theme.inkMuted, fontStyle: 'italic', marginTop: 2 },
+                ]}
+              >
                 {item.citation}
               </Text>
-              <Text style={[typography.caption('en'), { color: theme.inkMuted, marginTop: 4 }]} numberOfLines={3}>
+              <Text
+                style={[typography.caption('en'), { color: theme.inkMuted, marginTop: 4 }]}
+                numberOfLines={3}
+              >
                 {item.excerpt}…
               </Text>
             </NeoCard>
           ))}
 
+          {/* Notes with mic */}
           <NeoInput
             value={notes}
             onChangeText={setNotes}
             multiline
             placeholder="Notes (arguments, procedural steps, etc.)"
             accessibilityLabel="Notes"
+            rightSlot={
+              <TouchableOpacity
+                onPress={() => handleDictate('notes')}
+                style={styles.micSlotBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Dictate notes"
+              >
+                <Mic
+                  size={18}
+                  color={recordingField === 'notes' ? theme.danger : theme.inkMuted}
+                />
+              </TouchableOpacity>
+            }
             style={[styles.input, { minHeight: 80 }]}
           />
 
@@ -254,14 +466,25 @@ export default function LawyerBriefScreen() {
             {DISCLAIMER}
           </Text>
 
-          <NeoButton
-            label="Export as PDF"
-            icon={Printer}
-            tone="primary"
-            loading={exporting}
-            onPress={handleExport}
-            style={styles.exportBtn}
-          />
+          {/* Read aloud & Export buttons */}
+          <View style={styles.bottomButtons}>
+            <NeoButton
+              label={readingAloud ? 'Reading Aloud...' : 'Read Brief Aloud'}
+              icon={Volume2}
+              tone="neutral"
+              loading={readingAloud}
+              onPress={handleReadBriefAloud}
+              style={styles.actionBtn}
+            />
+            <NeoButton
+              label="Export as PDF"
+              icon={Printer}
+              tone="primary"
+              loading={exporting}
+              onPress={handleExport}
+              style={styles.actionBtn}
+            />
+          </View>
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -272,18 +495,37 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: theme.bg },
   container: { flex: 1, padding: theme.spacing.xl },
   header: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between', marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   backBtn: {
-    width: 38, height: 38, borderRadius: theme.radius.pill,
-    backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: theme.outline,
+    width: 38,
+    height: 38,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: theme.outline,
   },
   title: { color: theme.ink, flex: 1, textAlign: 'center' },
   scrollContent: { paddingBottom: 50, gap: 10 },
   input: { marginBottom: 2 },
-  aiBtn: { marginBottom: 2 },
+  micSlotBtn: { padding: 8, justifyContent: 'center', alignItems: 'center' },
+  aiControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 2,
+  },
+  aiBtn: { flex: 1 },
+  autoReadoutRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
   aiCard: { padding: theme.spacing.md, marginBottom: 2 },
   sectionLabel: { color: theme.ink, marginTop: 8 },
   emptyCard: { padding: theme.spacing.lg, alignItems: 'center' },
@@ -291,5 +533,6 @@ const styles = StyleSheet.create({
   authorityHeader: { flexDirection: 'row', alignItems: 'flex-start' },
   removeBtn: { padding: 6 },
   disclaimerText: { color: theme.inkMuted, lineHeight: 18, textAlign: 'center', marginTop: 8 },
-  exportBtn: { minHeight: 54, marginTop: 8 },
+  bottomButtons: { gap: 10, marginTop: 8 },
+  actionBtn: { minHeight: 50 },
 });

@@ -141,6 +141,21 @@ def init_db():
             """)
             cur.execute("CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id);")
 
+            # Chat Sessions (Phase 2 Multi-turn Assistant)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    lang TEXT NOT NULL,
+                    history TEXT NOT NULL,
+                    remembered_facts TEXT NOT NULL,
+                    turn_count INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+            """)
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_sessions(user_id);")
+
             conn.commit()
         finally:
             conn.close()
@@ -389,6 +404,8 @@ def delete_user_all_data(user_id: str) -> Dict[str, int]:
             del_receipts = cur.rowcount
             cur.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
             del_pref = cur.rowcount
+            cur.execute("DELETE FROM chat_sessions WHERE user_id = ?", (user_id,))
+            del_chat = cur.rowcount
             conn.commit()
             return {
                 "metadata": max(0, del_meta),
@@ -396,6 +413,74 @@ def delete_user_all_data(user_id: str) -> Dict[str, int]:
                 "receipts": max(0, del_receipts),
                 "audio": 0,
                 "preferences": max(0, del_pref),
+                "chat_sessions": max(0, del_chat),
             }
+        finally:
+            conn.close()
+
+
+def get_chat_session(session_id: str) -> Optional[Dict[str, Any]]:
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT session_id, user_id, lang, history, remembered_facts, turn_count, created_at, updated_at FROM chat_sessions WHERE session_id = ?",
+                (session_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {
+                "session_id": row["session_id"],
+                "user_id": row["user_id"],
+                "lang": row["lang"],
+                "history": json.loads(row["history"]),
+                "remembered_facts": json.loads(row["remembered_facts"]),
+                "turn_count": row["turn_count"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+        finally:
+            conn.close()
+
+
+def save_chat_turn(
+    session_id: str,
+    user_id: str,
+    lang: str,
+    history: List[Dict[str, Any]],
+    remembered_facts: List[str],
+    turn_count: int,
+) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO chat_sessions (session_id, user_id, lang, history, remembered_facts, turn_count, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    user_id = excluded.user_id,
+                    lang = excluded.lang,
+                    history = excluded.history,
+                    remembered_facts = excluded.remembered_facts,
+                    turn_count = excluded.turn_count,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    session_id,
+                    user_id,
+                    lang,
+                    json.dumps(history),
+                    json.dumps(remembered_facts),
+                    turn_count,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            conn.commit()
         finally:
             conn.close()
